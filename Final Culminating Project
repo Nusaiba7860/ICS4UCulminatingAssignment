@@ -1,0 +1,1060 @@
+BottomBar.java:
+--------------
+import javax.swing.*;
+import java.awt.*;
+
+public class BottomBar extends JPanel {
+    public BottomBar() {
+        setBackground(new Color(13, 71, 161));
+        setPreferredSize(new Dimension(0, 50));
+    }
+
+    public void setButtons(JButton... buttons) {
+        removeAll();
+        for (JButton b : buttons) {
+            b.setBackground(new Color(173, 216, 230));
+            add(b);
+        }
+        revalidate();
+        repaint();
+    }
+}
+
+DeckManager.java:
+----------------
+import java.util.*;
+
+public class DeckManager {
+    private Map<String, FlashcardDeck> decks = new LinkedHashMap<>();
+    private FlashcardDeck activeDeck;
+
+    public void addDeck(String name) {
+        FlashcardDeck deck = new FlashcardDeck(name);
+        decks.put(name, deck);
+        activeDeck = deck;
+    }
+
+    public void addLoadedDeck(FlashcardDeck deck) { decks.put(deck.getName(), deck); }
+    public void setActiveDeck(String name) { activeDeck = decks.get(name); }
+    public FlashcardDeck getActiveDeck() { return activeDeck; }
+    public Set<String> getDeckNames() { return decks.keySet(); }
+}
+
+Flashcard.java:
+--------------
+//logic of building individual flashcard
+
+public class Flashcard {
+    private String question, answer;
+
+    public Flashcard(String question, String answer) {
+        this.question = question;
+        this.answer = answer;
+    }
+
+    public String getQuestion() { 
+        return question; 
+    }
+    
+    public String getAnswer() { 
+        return answer;
+    }
+
+    @Override
+    public String toString() { 
+        return question + "||" + answer; 
+    
+    }
+
+    public static Flashcard fromString(String line) {
+        String[] parts = line.split("\\|\\|");
+        return (parts.length == 2) ? new Flashcard(parts[0], parts[1]) : null;
+    }
+}
+
+FlashcardDeck.java:
+------------------
+//logic of moving through the deck
+
+import java.util.*;
+
+public class FlashcardDeck {
+    private String name;
+    private List<Flashcard> cards = new ArrayList<>();
+    private int index = 0;
+
+    public FlashcardDeck(String name) { 
+        this.name = name; 
+        
+    }
+   
+    public String getName() { 
+        return name; 
+        
+    }
+    
+    public void addCard(Flashcard card) { 
+        cards.add(card); 
+        
+    }
+    
+    public List<Flashcard> getCards() { 
+        return cards; 
+        
+    }
+
+    public Flashcard getCurrentCard() {
+        return cards.isEmpty() ? null : cards.get(index); //if cards is empty, return null, if not, return flashcard at that index
+    }
+    
+    public int getIndex() {
+        return index;
+    }
+
+    public void nextCard() {
+        if (!cards.isEmpty()) index = (index + 1) % cards.size();
+    }
+}
+
+FlashcardStorage.java:
+---------------------
+//saves flashcards so persistent between sessions
+//creates 1 folder per user, 1 txt file per deck
+
+import java.io.*;
+import java.util.*;
+
+public class FlashcardStorage {
+    private static final String BASE_DIR = "decks/";
+
+    public static void saveDeck(String username, FlashcardDeck deck) {
+        File userFolder = new File(BASE_DIR + username);
+        if (!userFolder.exists()) userFolder.mkdirs();
+
+        try (PrintWriter writer = new PrintWriter(new FileWriter(new File(userFolder, deck.getName() + ".txt")))) {
+            for (Flashcard card : deck.getCards()) {
+                writer.println(card.toString()); // Uses the "Q||A" format
+            }
+        } catch (IOException e) {
+            System.err.println("Error saving deck: " + e.getMessage());
+        }
+    }
+
+    public static List<FlashcardDeck> loadAllDecks(String username) {
+        List<FlashcardDeck> loadedDecks = new ArrayList<>();
+        File userFolder = new File(BASE_DIR + username);
+        
+        if (userFolder.exists() && userFolder.isDirectory()) {
+            for (File file : userFolder.listFiles((dir, name) -> name.endsWith(".txt"))) {
+                FlashcardDeck deck = new FlashcardDeck(file.getName().replace(".txt", ""));
+                try (Scanner scanner = new Scanner(file)) {
+                    while (scanner.hasNextLine()) {
+                        Flashcard card = Flashcard.fromString(scanner.nextLine());
+                        if (card != null) deck.addCard(card);
+                    }
+                    loadedDecks.add(deck);
+                } catch (FileNotFoundException e) {
+                    // Skip
+                }
+            }
+        }
+        return loadedDecks;
+    }
+}
+
+FlashcardsPanel.java:
+--------------------
+//GUI only
+
+import javax.swing.*;
+import java.awt.*;
+
+public class FlashcardsPanel extends JPanel {
+    private JLabel cardDisplay;
+    private boolean showingAnswer = false;
+
+    public FlashcardsPanel() {
+        setBackground(new Color(255, 255, 204));
+        setLayout(new BorderLayout());
+
+        cardDisplay = new JLabel("Select a Deck to Begin", SwingConstants.CENTER);
+        cardDisplay.setFont(new Font("Arial", Font.BOLD, 22));
+        cardDisplay.setOpaque(true);
+        cardDisplay.setBackground(Color.WHITE);
+        cardDisplay.setBorder(BorderFactory.createLineBorder(Color.BLACK, 2));
+
+        //Padding
+        JPanel padding = new JPanel(new BorderLayout());
+        padding.setOpaque(false);
+        padding.setBorder(BorderFactory.createEmptyBorder(40, 40, 40, 40)); //so text doesn't touch edge of card
+        padding.add(cardDisplay, BorderLayout.CENTER);
+
+        add(padding, BorderLayout.CENTER);
+    }
+
+    //Allows controller to recognized mouse clicks on the card
+    public JLabel getCardLabel() { 
+        return cardDisplay; 
+    }
+
+    public void updateCard(Flashcard card, boolean flip) {
+        if (card == null) {
+            cardDisplay.setText("Deck is empty or not selected!");
+            return;
+        }
+        this.showingAnswer = flip;
+        //Use of HTML Rendering to ensure automatic text wraping if question is long
+        cardDisplay.setText("<html><center>" + (showingAnswer ? card.getAnswer() : card.getQuestion()) + "</center></html>");
+        
+        //HTML: JLabel detects <html> tag --> switches basic text renderer
+        //to basic HTML rennderer --> result is JLabel width = container
+        //boundary so text reaches edge, automatically will wrap
+    }
+    
+    public boolean isShowingAnswer() { 
+        return showingAnswer; 
+    }
+}
+
+GradeDialog.java:
+----------------
+import javax.swing.*;
+import java.awt.*;
+
+public class GradeDialog extends JDialog {
+    private JTextField gField = new JTextField(5);
+    private JTextField hField = new JTextField(5);
+    private JButton submit = new JButton("Submit");
+
+    public GradeDialog(JFrame parent) {
+        super(parent, "Add Progress", true);
+        setLayout(new GridLayout(3, 2, 10, 10));
+        getContentPane().setBackground(new Color(173, 216, 230));
+        
+        //Prompts
+        add(new JLabel("Grade % (to nearest 10):")); 
+        add(gField);
+        
+        add(new JLabel("Hours (1-15):")); 
+        add(hField);
+        
+        add(new JLabel()); 
+        add(submit);
+        
+        pack();
+        setLocationRelativeTo(parent);
+    }
+
+    public String getGradeInput() { 
+        return gField.getText(); 
+        
+    }
+    
+    public String getHourInput() { 
+        return hField.getText(); 
+        
+    }
+    
+    public JButton getSubmitBtn() {
+        return submit; 
+        
+    }
+}
+
+GradeLogic.java:
+---------------
+import java.util.*;
+
+public class GradeLogic {
+    public record GradePoint(int grade, int hours) {}
+    private List<GradePoint> points = new ArrayList<>(); //array list stores coordinates
+
+    public void addPoint(int g, int h) {
+        //Round to nearest 10 for grade, to nearest whole number for hours
+        int rg = Math.max(10, Math.min(100, (g / 10) * 10)); //grade
+        int rh = Math.max(1, Math.min(15, h)); //hours
+        
+        points.add(new GradePoint(rg, rh));
+    }
+    
+    //Getter
+    public List<GradePoint> getPoints() { 
+        return points; 
+        
+    }
+}
+
+GradeTrackerScreen.java:
+-----------------------
+import javax.swing.*;
+import javax.swing.border.MatteBorder;
+import java.awt.*;
+import java.util.List;
+
+/*
+This class creates the GUI of the grade tracking "graph". The simplistic 
+"graph" is a GridBagLayout. Each cell corresponds to a coordinate on the 
+graph and data points are plotted in the center of them.
+
+*/
+
+public class GradeTrackerScreen extends JPanel {
+    private JPanel graphPanel;
+
+    public GradeTrackerScreen() {
+        setBackground(new Color(255, 255, 204));
+        setLayout(new BorderLayout());
+
+        //Creat inner panel for dots
+        graphPanel = new JPanel(new GridBagLayout());
+        graphPanel.setOpaque(false);
+        
+        //Make axis visible (add 2-pixel black line to Left (y) and Bottom (y))
+        graphPanel.setBorder(new MatteBorder(0, 2, 2, 0, Color.BLACK));
+        
+        //Setup y-axis (100% at top, 10% at bottom)
+        JPanel yAxis = new JPanel(new GridLayout(10, 1)); //gridlayout keeps labels centered & same height as cells
+        yAxis.setOpaque(false);
+        for(int i = 100; i >= 10; i-=10) {
+            JLabel label = new JLabel(i + " ", SwingConstants.RIGHT);
+            label.setFont(new Font("Arial", Font.PLAIN, 12));
+            yAxis.add(label);
+        }
+        
+        //Setup y-axis (1hr to 15hrs)
+        JPanel xAxis = new JPanel(new GridLayout(1, 15)); //gridlayout keeps labels centered & same height as cells
+        xAxis.setOpaque(false);
+        
+        //Empty box added to align x-axis under graph, not y-labels
+        JPanel xContainer = new JPanel(new BorderLayout());
+        xContainer.setOpaque(false);
+        
+        for(int i = 1; i <= 15; i++) {
+            JLabel label = new JLabel("" + i, SwingConstants.CENTER);
+            label.setFont(new Font("Arial", Font.PLAIN, 12));
+            xAxis.add(label);
+        }
+        
+        //Add spacer so x-axis #s start after y labels
+        JPanel spacer = new JPanel();
+        spacer.setOpaque(false);
+        spacer.setPreferredSize(new Dimension(30, 0)); //match width of y labels
+        
+        xContainer.add(spacer, BorderLayout.WEST);
+        xContainer.add(xAxis, BorderLayout.CENTER);
+
+        add(yAxis, BorderLayout.WEST);
+        add(graphPanel, BorderLayout.CENTER);
+        add(xContainer, BorderLayout.SOUTH);
+        
+        refreshGraph(new java.util.ArrayList<>()); 
+    }
+
+    public void refreshGraph(List<GradeLogic.GradePoint> points) {
+        graphPanel.removeAll();
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.weightx = 1.0;
+        gbc.weighty = 1.0;
+        gbc.fill = GridBagConstraints.BOTH;
+
+        //Create 10x15 structure
+        for (int row = 0; row < 10; row++) {
+            for (int col = 0; col < 15; col++) {
+                gbc.gridx = col;
+                gbc.gridy = row;
+                //Empty placeholder to keep cells uniform
+                graphPanel.add(Box.createRigidArea(new Dimension(20, 20)), gbc);
+            }
+        }
+
+        //Draw data points
+        for (GradeLogic.GradePoint p : points) {
+            gbc.gridx = p.hours() - 1;
+            gbc.gridy = 10 - (p.grade() / 10);
+            
+            JLabel dot = new JLabel("●", SwingConstants.CENTER);
+            dot.setForeground(Color.BLUE);
+            dot.setFont(new Font("Arial", Font.BOLD, 20));
+            graphPanel.add(dot, gbc);
+        }
+        
+        revalidate();
+        repaint();
+    }
+}
+
+HomePanel.java:
+--------------
+import javax.swing.*;
+import java.awt.*;
+import java.awt.event.ActionListener;
+
+public class HomePanel extends JPanel {
+
+    public HomePanel(ActionListener onFlashcards, ActionListener onGrades) {
+        setBackground(new Color(255, 255, 204)); // Light Yellow
+        setLayout(new GridBagLayout());
+
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.insets = new Insets(20, 20, 20, 20);
+        gbc.gridx = 0;
+
+        JButton flashBtn = new JButton("FLASHCARDS");
+        JButton gradeBtn = new JButton("GRADE TRACKER");
+
+        styleButton(flashBtn);
+        styleButton(gradeBtn);
+
+        gbc.gridy = 0;
+        add(flashBtn, gbc);
+
+        gbc.gridy = 1;
+        add(gradeBtn, gbc);
+
+        // Assign the actions passed from the Controller
+        flashBtn.addActionListener(onFlashcards);
+        gradeBtn.addActionListener(onGrades);
+    }
+
+    private void styleButton(JButton btn) {
+        btn.setPreferredSize(new Dimension(250, 60));
+        btn.setBackground(new Color(173, 216, 230)); // Light Blue
+        btn.setFont(new Font("Arial", Font.BOLD, 18));
+        btn.setFocusPainted(false);
+    }
+}
+
+MainApp.java:
+------------
+import javax.swing.*;
+
+public class MainApp {
+    public static void main(String[] args) {
+        SwingUtilities.invokeLater(() -> {
+            MainFrame frame = new MainFrame();
+            NavigationController controller = new NavigationController(frame);
+
+            //The Register class (template from D2L)
+            Register registerScreen = new Register();
+            frame.addScreen(registerScreen, "REGISTER");
+            
+            //Show login screen first
+            controller.switchTo("REGISTER");
+
+            //Timer observes Register class without modifying it
+            Timer loginCheck = new Timer(500, e -> {
+                if (registerScreen.isLoggedIn()) {
+                    controller.setLoggedInUser(registerScreen.getLoggedInUser());
+                    controller.switchTo("HOME");
+                    ((Timer)e.getSource()).stop();
+                }
+            });
+            loginCheck.start();
+
+            frame.setVisible(true);
+        });
+    }
+}
+
+MainFrame.java:
+--------------
+import javax.swing.*;
+import java.awt.*;
+
+public class MainFrame extends JFrame {
+    private CardLayout cardLayout = new CardLayout();
+    private JPanel centerPanel = new JPanel(cardLayout);
+    private TopBar topBar = new TopBar();
+    private BottomBar bottomBar = new BottomBar();
+
+    public MainFrame() {
+        setTitle("Study Aid Pro");
+        setSize(800, 600);
+        setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        setLocationRelativeTo(null);
+
+        setLayout(new BorderLayout());
+        add(topBar, BorderLayout.NORTH);
+        add(centerPanel, BorderLayout.CENTER);
+        add(bottomBar, BorderLayout.SOUTH);
+    }
+
+    public void addScreen(JPanel panel, String name) {
+        centerPanel.add(panel, name);
+    }
+
+    public void showScreen(String name) {
+        cardLayout.show(centerPanel, name);
+    }
+
+    public TopBar getTopBar() { return topBar; }
+    public BottomBar getBottomBar() { return bottomBar; }
+}
+
+NavigationController.java:
+-------------------------
+/* this class handles all screen changes (i.e. what is displayed
+on top/bottom bars based on screen, etc)
+
+*/
+
+import javax.swing.*;
+import java.awt.*;
+import java.awt.event.ActionListener;
+import java.util.ArrayList;
+import java.util.List;
+
+public class NavigationController {
+    private MainFrame frame;
+    private String currentUser;
+    private GradeLogic gradeLogic;
+    private GradeTrackerScreen gradesScreen;
+    private FlashcardsPanel flashPanel;
+    private DeckManager deckManager;
+    private Timer flashTimer; //timer controling colour flash of users timer
+
+    //Timer Variables
+    private Timer studyTimer;
+    private int secondsRemaining = 0;
+
+    public NavigationController(MainFrame frame) {
+        this.frame = frame;
+        this.gradeLogic = new GradeLogic();
+        this.deckManager = new DeckManager();
+        setupScreens();
+    }
+
+    private void setupScreens() {
+        HomePanel home = new HomePanel(e -> switchTo("FLASHCARDS"), e -> switchTo("GRADES"));
+        gradesScreen = new GradeTrackerScreen();
+        flashPanel = new FlashcardsPanel();
+
+        frame.addScreen(home, "HOME");
+        frame.addScreen(gradesScreen, "GRADES");
+        frame.addScreen(flashPanel, "FLASHCARDS");
+        
+        //Card Flip Logic
+        flashPanel.getCardLabel().addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override
+            public void mouseClicked(java.awt.event.MouseEvent e) {
+                updateFlashUI(!flashPanel.isShowingAnswer());
+            }
+        });
+    }
+
+    public void switchTo(String screenName) {
+        frame.showScreen(screenName);
+    
+        //Defaulth ide timer
+        frame.getTopBar().setTimerVisible(false);
+    
+        if (screenName.equals("REGISTER")) {
+            frame.getTopBar().update("LOGIN", "");
+            frame.getBottomBar().setButtons();
+        } 
+        else if (screenName.equals("HOME")) {
+            frame.getTopBar().update("HOME", "Welcome, " + currentUser);
+            frame.getBottomBar().setButtons(createBtn("LOGOUT", e -> System.exit(0)));
+        } 
+        else if (screenName.equals("GRADES")) {
+            frame.getTopBar().update("GRADE TRACKER", "");
+            frame.getBottomBar().setButtons(
+                createBtn("BACK", e -> switchTo("HOME")),
+                createBtn("ADD GRADE", e -> showGradeDialog())
+            );
+        }
+        else if (screenName.equals("FLASHCARDS")) {
+            //Show timer for this screen
+            frame.getTopBar().setTimerVisible(true);
+            updateFlashUI(false); 
+        }
+    }
+
+    // --- TIMER LOGIC ---
+
+    private void startFlashAnimation() { //flashing animation when timer runs out
+        if (flashTimer != null && flashTimer.isRunning()) flashTimer.stop();
+    
+        flashTimer = new Timer(500, new ActionListener() {
+            boolean isRed = false;
+            public void actionPerformed(java.awt.event.ActionEvent e) {
+                if (isRed) {
+                    frame.getTopBar().setTimerBackground(new Color(13, 71, 161));
+                } else {
+                    frame.getTopBar().setTimerBackground(Color.RED);
+                }
+                isRed = !isRed;
+            }
+        });
+        
+        flashTimer.start();
+    }
+    
+    private void handleSetTimer() {
+        //stops timer ended animation when new timer set
+        if (flashTimer != null) {
+            flashTimer.stop();
+            frame.getTopBar().setTimerBackground(new Color(13, 71, 161)); //(reset color)
+        }
+        
+        String input = JOptionPane.showInputDialog(frame, "Enter time (HH:MM:SS):", "00:00:00");
+        if (input == null || !input.matches("\\d{2}:\\d{2}:\\d{2}")) {
+            JOptionPane.showMessageDialog(frame, "Please use format 00:00:00 (e.g. 00:15:00 for 15 mins)");
+            return;
+        }
+
+        String[] parts = input.split(":");
+        int h = Integer.parseInt(parts[0]);
+        int m = Integer.parseInt(parts[1]);
+        int s = Integer.parseInt(parts[2]);
+        secondsRemaining = (h * 3600) + (m * 60) + s;
+
+        if (studyTimer != null) studyTimer.stop();
+
+        studyTimer = new Timer(1000, e -> {
+            if (secondsRemaining > 0) {
+                secondsRemaining--;
+                updateTimerDisplay(false);
+            } else {
+                updateTimerDisplay(true);
+                startFlashAnimation();
+                ((Timer)e.getSource()).stop();
+            }
+        });
+        studyTimer.start();
+    }
+
+    private void updateTimerDisplay(boolean finished) {
+        int h = secondsRemaining / 3600;
+        int m = (secondsRemaining % 3600) / 60;
+        int s = secondsRemaining % 60;
+        String timeStr = String.format("%02d:%02d:%02d", h, m, s);
+        frame.getTopBar().setTimerText(timeStr, finished);
+    }
+
+    // --- FLASHCARD LOGIC ---
+
+    private void handleSelectDeck() {
+        List<String> names = new ArrayList<>(deckManager.getDeckNames());
+        String createOption = "[ + Create New Deck ]";
+        names.add(createOption);
+    
+        String picked = (String) JOptionPane.showInputDialog(frame, 
+                "Select a deck:", "Deck Selection",
+                JOptionPane.QUESTION_MESSAGE, null, names.toArray(), 
+                names.isEmpty() ? null : names.get(0));
+    
+        if (picked != null) {
+            if (picked.equals(createOption)) {
+                String newName = JOptionPane.showInputDialog("Enter new deck name:");
+                if (newName != null && !newName.trim().isEmpty()) {
+                    deckManager.addDeck(newName.trim());
+                    FlashcardStorage.saveDeck(currentUser, deckManager.getActiveDeck());
+                    updateFlashUI(false);
+                }
+            } else {
+                deckManager.setActiveDeck(picked);
+                updateFlashUI(false);
+            }
+        }
+    }
+
+    private void handleNextCard() {
+        if (deckManager.getActiveDeck() != null) {
+            deckManager.getActiveDeck().nextCard();
+            updateFlashUI(false);
+        }
+    }
+
+    private void handleAddCard() {
+        FlashcardDeck active = deckManager.getActiveDeck();
+        if (active == null) {
+            JOptionPane.showMessageDialog(frame, "Please select or create a deck first!");
+            return;
+        }
+    
+        JPanel panel = new JPanel(new GridLayout(2, 2, 5, 5));
+        JTextField qField = new JTextField(15);
+        JTextField aField = new JTextField(15);
+        panel.add(new JLabel("Question:"));
+        panel.add(qField);
+        panel.add(new JLabel("Answer:"));
+        panel.add(aField);
+    
+        int result = JOptionPane.showConfirmDialog(frame, panel, 
+                     "Add New Card", JOptionPane.OK_CANCEL_OPTION);
+    
+        if (result == JOptionPane.OK_OPTION) {
+            String q = qField.getText().trim();
+            String a = aField.getText().trim();
+            if (!q.isEmpty() && !a.isEmpty()) {
+                active.addCard(new Flashcard(q, a));
+                FlashcardStorage.saveDeck(currentUser, active); 
+                updateFlashUI(false);
+            }
+        }
+    }
+
+    private void updateFlashUI(boolean flip) {
+            FlashcardDeck active = deckManager.getActiveDeck();
+            flashPanel.updateCard(active != null ? active.getCurrentCard() : null, flip);
+            
+            //Update Progress
+            String progress = "";
+            if (active != null && !active.getCards().isEmpty()) {
+                progress = (active.getIndex() + 1) + "/" + active.getCards().size();
+            }
+            
+            frame.getTopBar().update("FLASHCARDS", progress);
+            
+            //setButtons here
+            frame.getBottomBar().setButtons(
+                createBtn("BACK", e -> switchTo("HOME")),
+                createBtn("SET TIMER", e -> handleSetTimer()),
+                createBtn("CALC PLAN", e -> handleCardCalculator()), 
+                createBtn("SELECT DECK", e -> handleSelectDeck()),
+                createBtn("ADD CARD", e -> handleAddCard()),
+                createBtn("NEXT", e -> handleNextCard())
+            );
+    }
+
+    // --- GRADE LOGIC ---
+
+    private void showGradeDialog() {
+        GradeDialog dialog = new GradeDialog(frame);
+        dialog.getSubmitBtn().addActionListener(e -> {
+            try {
+                int g = Integer.parseInt(dialog.getGradeInput());
+                int h = Integer.parseInt(dialog.getHourInput());
+                gradeLogic.addPoint(g, h);
+                gradesScreen.refreshGraph(gradeLogic.getPoints());
+                dialog.dispose();
+            } catch (NumberFormatException ex) {
+                JOptionPane.showMessageDialog(dialog, "Please enter whole numbers!");
+            }
+        });
+        dialog.setVisible(true); 
+    }
+    
+    // --- CARD CALCULATOR LOGIC ---
+    private void handleCardCalculator() {
+        FlashcardDeck active = deckManager.getActiveDeck();
+        if (active == null || active.getCards().isEmpty()) {
+            JOptionPane.showMessageDialog(frame, "Please select a deck with cards first!");
+            return;
+        }
+    
+        try {
+            String daysIn = JOptionPane.showInputDialog(frame, "Days until test:");
+            String masteredIn = JOptionPane.showInputDialog(frame, "Cards already mastered:");
+    
+            if (daysIn != null && masteredIn != null) {
+                int days = Integer.parseInt(daysIn);
+                int mastered = Integer.parseInt(masteredIn);
+                int total = active.getCards().size();
+    
+                String message = CardCalculator.calculatePlan(total, mastered, days);
+                JOptionPane.showMessageDialog(frame, message, "Study Goal", JOptionPane.INFORMATION_MESSAGE);
+            }
+        } catch (NumberFormatException e) {
+            JOptionPane.showMessageDialog(frame, "Please enter valid whole numbers.");
+        }
+    }
+
+    // --- UTILITY ---
+
+    private JButton createBtn(String txt, ActionListener al) {
+        JButton b = new JButton(txt);
+        b.addActionListener(al);
+        return b;
+    }
+
+    public void setLoggedInUser(String user) { 
+        this.currentUser = user; 
+        List<FlashcardDeck> savedDecks = FlashcardStorage.loadAllDecks(user);
+        for (FlashcardDeck d : savedDecks) {
+            deckManager.addLoadedDeck(d);
+        }
+    }
+}
+
+Register.java:
+-------------
+import java.awt.CardLayout;
+import java.awt.Color;
+import java.awt.Dimension;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.Insets;
+import java.io.*;
+import javax.swing.*;
+
+/*This is the first screen the user will see. This class 
+provides it's own GUI (two screens - login page, welcome page), 
+it stores the users unique credentials to a file and tracks
+login state. (can tell other classes if someone is logged in and
+who)
+*/
+
+public class Register extends JPanel {
+
+    private JTextField userField = new JTextField(10);
+    private JPasswordField passField = new JPasswordField(10);
+    private JLabel status = new JLabel("Login or Register");
+    private JLabel status2 = new JLabel("Welcome!");
+    private CardLayout card = new CardLayout();
+    private boolean loggedIn = false; //is someone logged in
+    private String loggedInUser = ""; //who is logged in
+
+    public Register() {
+
+        this.setLayout(card);
+        this.setPreferredSize(new Dimension(400, 400));
+
+        JPanel login_page = new JPanel();
+        login_page.setLayout(new GridBagLayout());
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.gridx = 0;
+        gbc.gridy = 0;
+        gbc.anchor = GridBagConstraints.CENTER;
+        gbc.insets = new Insets(5, 5, 5, 5);
+
+        JPanel new_page = new JPanel();
+        new_page.add(status2);
+
+        this.add(login_page, "login");
+        this.add(new_page, "new_page");
+
+        try {
+            File userFile = new File("userInfo.txt");
+            userFile.createNewFile();
+        } catch (IOException e) {
+            System.out.println("Could not create user file.");
+        }
+
+        status.setForeground(Color.red);
+        login_page.add(status, gbc);
+
+        gbc.gridwidth = 2;
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+        gbc.gridy++;
+
+        JPanel login_section = new JPanel();
+        login_section.add(new JLabel("Username:"));
+        login_section.add(userField);
+        login_page.add(login_section, gbc);
+
+        JPanel passW = new JPanel();
+        passW.add(new JLabel("Password:"));
+        passW.add(passField);
+        gbc.gridy++;
+        login_page.add(passW, gbc);
+
+        JPanel button_panel = new JPanel();
+        JButton loginBtn = new JButton("Login");
+        JButton registerBtn = new JButton("Register");
+        button_panel.add(registerBtn);
+        button_panel.add(loginBtn);
+
+        gbc.gridy++;
+        login_page.add(button_panel, gbc);
+        gbc.fill = GridBagConstraints.NONE;
+
+        loginBtn.addActionListener(e -> {
+            String user = userField.getText().trim();
+            String pass = new String(passField.getPassword());
+            if (user.isEmpty() || pass.isEmpty()) {
+                status.setText("Fields cannot be empty.");
+            } else {
+                validateLogin(user, pass);
+                userField.setText("");
+                passField.setText("");
+            }
+        });
+
+        registerBtn.addActionListener(e -> {
+            String user = userField.getText().trim();
+            String pass = new String(passField.getPassword());
+
+            if (user.isEmpty() || pass.isEmpty()) {
+                status.setText("Fields cannot be empty.");
+            } else if (usernameExists(user)) {
+                status.setText("Username already taken, try a different name.");
+            } else {
+                saveUser(user, pass);
+                status.setText("User " + user + " registered!");
+            }
+        });
+
+        SwingUtilities.invokeLater(() -> card.show(this, "login"));
+    }
+
+    private boolean validateLogin(String username, String password) {
+        try (BufferedReader reader = new BufferedReader(new FileReader("userInfo.txt"))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                String[] parts = line.split(",", 2);
+                if (parts.length == 2 && parts[0].equals(username) && parts[1].equals(password)) {
+                    loggedIn = true;
+                    loggedInUser = username;
+                    card.show(this, "new_page");
+                    status2.setText("Welcome " + username + "!!");
+                    return true;
+                }
+            }
+            status.setText("Username or password does not exist.");
+        } catch (IOException e) {
+            status.setText("Error reading user file.");
+        }
+        return false;
+    }
+
+    private boolean usernameExists(String username) {
+        try (BufferedReader reader = new BufferedReader(new FileReader("userInfo.txt"))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                String[] parts = line.split(",", 2);
+                if (parts.length >= 1 && parts[0].equals(username)) return true;
+            }
+        } catch (IOException e) {
+            System.out.println("Error reading users file.");
+        }
+        return false;
+    }
+
+    private void saveUser(String username, String password) {
+        try (BufferedWriter writer = new BufferedWriter(new FileWriter("userInfo.txt", true))) {
+            writer.write(username + "," + password);
+            writer.newLine();
+        } catch (IOException e) {
+            System.out.println("Error writing to users file.");
+        }
+    }
+
+    public boolean isLoggedIn() {
+        return loggedIn;
+    }
+
+    public String getLoggedInUser() {
+        return loggedInUser;
+    }
+}
+
+TopBar.java:
+-----------
+//class deals with top nav bar (persists throughout all screens)
+//three coloumns, middle is title of screen on
+
+import javax.swing.*;
+import java.awt.*;
+
+public class TopBar extends JPanel {
+    private JLabel timerLabel = new JLabel("00:00:00", SwingConstants.CENTER);
+    private JLabel mainTitle = new JLabel("STUDY COMPANION", SwingConstants.CENTER);
+    private JLabel progressLabel = new JLabel("", SwingConstants.CENTER);
+
+    public TopBar() {
+        setBackground(new Color(13, 71, 161));
+        setPreferredSize(new Dimension(0, 60));
+        setLayout(new BorderLayout());
+
+        Font labelFont = new Font("Arial", Font.BOLD, 16);
+        
+        //Timer (West/left side)
+        timerLabel.setForeground(Color.WHITE);
+        timerLabel.setFont(labelFont);
+        //Fixed width even when numbers change
+        timerLabel.setPreferredSize(new Dimension(120, 60)); 
+        timerLabel.setOpaque(true);
+        timerLabel.setBackground(new Color(13, 71, 161));
+
+        //Title (Center)
+        mainTitle.setForeground(Color.WHITE);
+        mainTitle.setFont(new Font("Arial", Font.BOLD, 18));
+        
+        //Progress Stats (East/right)
+        progressLabel.setForeground(Color.WHITE);
+        progressLabel.setFont(labelFont);
+        progressLabel.setPreferredSize(new Dimension(120, 60));
+
+        add(timerLabel, BorderLayout.WEST);
+        add(mainTitle, BorderLayout.CENTER);
+        add(progressLabel, BorderLayout.EAST);
+    }
+
+    public void update(String title, String progress) {
+        mainTitle.setText(title.toUpperCase());
+        progressLabel.setText(progress);
+    }
+
+    public void setTimerText(String text, boolean isFinished) {
+        timerLabel.setText(text);
+        timerLabel.setForeground(Color.WHITE); //text white while flashing
+    }
+    
+    public void setTimerVisible(boolean visible) {
+        timerLabel.setVisible(visible);
+        // Important: if we hide the timer, we hide the progress too to keep Title centered
+        progressLabel.setVisible(visible);
+    }
+    
+    public void setTimerBackground(Color color) {
+        timerLabel.setBackground(color);
+    }
+}
+
+userInfo.txt:
+------------
+2,1
+Nusaiba,123
+NH,123
+nh,123
+nh1,123nh2,456
+nh2,456
+
+decks/nh1/Test Deck.txt:
+-----------------------
+Is this a question?||Yes!
+Is this another question?||Again, yes!
+
+decks/nh1/Test2.txt:
+-------------------
+Will this question fit on the deck I hope so this is a question to test how long the text can be and if it will resize and what will happen if no??????||Does this answer fit on the screen, I don't know because this is a test to see lets hope so so I can finish this component and start doing the second write up due tonight!!!
+
+decks/nh2/Testing123.txt:
+------------------------
+Test?||test!
+Test again?||Yep!
+
+decks/nh2/Test.txt:
+------------------
+Test?||test
+
+CardCalculator.java:
+-------------------
+//this class calculates how many cards per day the user should be mastering
+//after taking into account already mastered cards
+
+public class CardCalculator {
+
+    public static String calculatePlan(int totalCards, int masteredCards, int daysRemaining) {
+        if (daysRemaining <= 0) return "You need at least 1 day!";
+        
+        int cardsLeft = totalCards - masteredCards;
+        if (cardsLeft <= 0) return "You've already mastered the deck!";
+
+        int cardsPerDay = cardsLeft / daysRemaining;
+        int extraCards = cardsLeft % daysRemaining;
+
+        if (daysRemaining == 1) {
+            return "You need to master all " + cardsLeft + " cards today!";
+        }
+
+        String result = "Study Plan:\n";
+        result += "- Day 1: " + (cardsPerDay + extraCards) + " cards\n"; //extra cards are added to the first day
+        result += "- Days 2 to " + daysRemaining + ": " + cardsPerDay + " cards per day";
+        
+        return result;
+    }
+}
+
